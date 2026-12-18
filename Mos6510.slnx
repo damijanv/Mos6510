@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="Mos6510.App/Mos6510.App.csproj" />
+  <Project Path="Mos6510.Core/Mos6510.Core.csproj" />
+  <Project Path="Mos6510.Tests/Mos6510.Tests.csproj" />
+</Solution>

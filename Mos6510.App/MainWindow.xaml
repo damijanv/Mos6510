@@ -1,0 +1,309 @@
+﻿<Window x:Class="Mos6510.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:avalon="http://icsharpcode.net/sharpdevelop/avalonedit"
+        xmlns:controls="clr-namespace:Mos6510.App.Controls"
+        Title="6510 Emulator" Height="920" Width="1420" MinWidth="1000" MinHeight="640"
+        WindowStartupLocation="CenterScreen" Background="#F3F4F6"
+        FontFamily="Segoe UI" FontSize="13">
+
+    <Window.Resources>
+        <FontFamily x:Key="Mono">Consolas</FontFamily>
+        <SolidColorBrush x:Key="ChangedBrush" Color="#FFE082" />
+        <SolidColorBrush x:Key="PanelBorder" Color="#D0D4DA" />
+
+        <Style x:Key="Panel" TargetType="Border">
+            <Setter Property="Background" Value="White" />
+            <Setter Property="BorderBrush" Value="{StaticResource PanelBorder}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="4" />
+            <Setter Property="Margin" Value="4" />
+            <Setter Property="Padding" Value="8,6" />
+        </Style>
+        <Style x:Key="PanelTitle" TargetType="TextBlock">
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="Foreground" Value="#263238" />
+            <Setter Property="Margin" Value="0,0,0,6" />
+        </Style>
+        <Style x:Key="ToolButton" TargetType="Button">
+            <Setter Property="Padding" Value="8,3" />
+            <Setter Property="Margin" Value="2,0" />
+        </Style>
+    </Window.Resources>
+
+    <DockPanel>
+        <!-- Toolbar -->
+        <ToolBarTray DockPanel.Dock="Top" Background="#E8EAED">
+            <ToolBar Background="#E8EAED" Band="0">
+                <Button Style="{StaticResource ToolButton}" Click="Open_Click" ToolTip="Open an assembly file">📂 Open…</Button>
+                <Button Style="{StaticResource ToolButton}" Click="Save_Click" ToolTip="Save the source (Ctrl+S)">💾 Save…</Button>
+                <ComboBox x:Name="SampleBox" Width="230" Margin="4,0" VerticalAlignment="Center" SelectionChanged="SampleBox_SelectionChanged"
+                          ToolTip="Load one of the sample programs (replaces the editor text)" />
+                <Separator />
+                <Button Style="{StaticResource ToolButton}" Command="{Binding AssembleCommand}" ToolTip="Assemble the source, load it and reset the CPU (F7)">⚙ Assemble</Button>
+                <Button Style="{StaticResource ToolButton}" Command="{Binding ResetCommand}" ToolTip="Reload the program into cleared memory and reset the CPU (F8)">⟲ Reset</Button>
+                <Separator />
+                <Button Style="{StaticResource ToolButton}" Command="{Binding StepCommand}" ToolTip="Execute one instruction (F10)">⤓ Step</Button>
+                <Button Style="{StaticResource ToolButton}" Command="{Binding RunCommand}" ToolTip="Run until a breakpoint, BRK or Pause (F5)">▶ Run</Button>
+                <Button Style="{StaticResource ToolButton}" Command="{Binding PauseCommand}" ToolTip="Pause (F6)">⏸ Pause</Button>
+                <Separator />
+                <TextBlock Text="Speed" VerticalAlignment="Center" Margin="6,0,4,0" />
+                <Slider Width="150" Minimum="0" Maximum="8" Value="{Binding SpeedExponent}" VerticalAlignment="Center"
+                        TickFrequency="1" TickPlacement="BottomRight" IsSnapToTickEnabled="True" SmallChange="1" LargeChange="1"
+                        ToolTip="1, 10, 100 ... 1,000,000 instructions per second, then real C64 speed, then as fast as possible" />
+                <TextBlock Text="{Binding SpeedText}" Width="150" VerticalAlignment="Center" Margin="6,0" />
+                <Separator />
+                <CheckBox Content="Stop at BRK" IsChecked="{Binding StopOnBrk}" VerticalAlignment="Center" Margin="4,0"
+                          ToolTip="Treat BRK as the end of the program instead of jumping through the IRQ vector at $FFFE" />
+            </ToolBar>
+        </ToolBarTray>
+
+        <!-- Status bar -->
+        <StatusBar DockPanel.Dock="Bottom" Background="#263238" Foreground="White" Padding="4,2">
+            <StatusBarItem>
+                <TextBlock Text="{Binding Status}" />
+            </StatusBarItem>
+            <StatusBarItem HorizontalAlignment="Right">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="{Binding NextInstruction}" FontFamily="{StaticResource Mono}" Foreground="#FFE082" Margin="0,0,24,0" />
+                    <TextBlock Text="{Binding Counters}" />
+                </StackPanel>
+            </StatusBarItem>
+        </StatusBar>
+
+        <Grid Margin="4">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="11*" MinHeight="220" />
+                <RowDefinition Height="6" />
+                <RowDefinition Height="10*" MinHeight="160" />
+            </Grid.RowDefinitions>
+
+            <!-- ================= Top: registers, stack, memory ================= -->
+            <Grid Grid.Row="0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="300" />
+                    <ColumnDefinition Width="250" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Registers -->
+                <Border Grid.Column="0" Style="{StaticResource Panel}">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel>
+                            <TextBlock Text="Registers" Style="{StaticResource PanelTitle}" />
+                            <ItemsControl ItemsSource="{Binding Registers}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border x:Name="Box" CornerRadius="3" Padding="6,4" Margin="0,2" Background="#F5F7FA"
+                                                BorderBrush="#E0E4EA" BorderThickness="1" ToolTip="{Binding Description}">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="30" />
+                                                    <ColumnDefinition Width="62" />
+                                                    <ColumnDefinition Width="44" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="{Binding Name}" FontWeight="Bold" Foreground="#37474F" VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="1" Text="{Binding Hex}" FontFamily="{StaticResource Mono}" FontSize="17"
+                                                           FontWeight="Bold" Foreground="#0D47A1" VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="2" Text="{Binding Dec}" FontFamily="{StaticResource Mono}" Foreground="#607D8B"
+                                                           VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,8,0" />
+                                                <TextBlock Grid.Column="3" Text="{Binding Bin}" FontFamily="{StaticResource Mono}" FontSize="11"
+                                                           Foreground="#90A4AE" VerticalAlignment="Center" />
+                                            </Grid>
+                                        </Border>
+                                        <DataTemplate.Triggers>
+                                            <DataTrigger Binding="{Binding Changed}" Value="True">
+                                                <Setter TargetName="Box" Property="Background" Value="{StaticResource ChangedBrush}" />
+                                                <Setter TargetName="Box" Property="BorderBrush" Value="#FFB300" />
+                                            </DataTrigger>
+                                        </DataTemplate.Triggers>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+
+                            <DockPanel Margin="0,12,0,4">
+                                <TextBlock Text="{Binding StatusRegisterHex}" DockPanel.Dock="Right" FontFamily="{StaticResource Mono}" Foreground="#0D47A1" FontWeight="Bold" />
+                                <TextBlock Text="Status flags" FontWeight="SemiBold" Foreground="#37474F" />
+                            </DockPanel>
+                            <ItemsControl ItemsSource="{Binding Flags}">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <UniformGrid Columns="8" />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Margin="1" ToolTip="{Binding Description}">
+                                            <Border x:Name="Box" Height="28" CornerRadius="3" Background="#E0E0E0" BorderBrush="#BDBDBD" BorderThickness="1">
+                                                <TextBlock x:Name="Letter" Text="{Binding Name}" FontWeight="Bold" FontSize="14" Foreground="#9E9E9E"
+                                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            </Border>
+                                            <TextBlock Text="{Binding Bit}" FontSize="10" Foreground="#9E9E9E" HorizontalAlignment="Center" />
+                                        </StackPanel>
+                                        <DataTemplate.Triggers>
+                                            <DataTrigger Binding="{Binding IsSet}" Value="True">
+                                                <Setter TargetName="Box" Property="Background" Value="#43A047" />
+                                                <Setter TargetName="Box" Property="BorderBrush" Value="#2E7D32" />
+                                                <Setter TargetName="Letter" Property="Foreground" Value="White" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding Changed}" Value="True">
+                                                <Setter TargetName="Box" Property="BorderBrush" Value="#FF6F00" />
+                                                <Setter TargetName="Box" Property="BorderThickness" Value="2.5" />
+                                            </DataTrigger>
+                                        </DataTemplate.Triggers>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock Margin="0,10,0,0" TextWrapping="Wrap" FontSize="11" Foreground="#78909C"
+                                       Text="Yellow = changed by the last step. Green flag = set. Hover a register or flag for details." />
+                        </StackPanel>
+                    </ScrollViewer>
+                </Border>
+
+                <!-- Stack -->
+                <Border Grid.Column="1" Style="{StaticResource Panel}">
+                    <DockPanel>
+                        <TextBlock DockPanel.Dock="Top" Text="Stack  ($0100–$01FF)" Style="{StaticResource PanelTitle}" />
+                        <TextBlock DockPanel.Dock="Top" Text="{Binding StackSummary}" TextWrapping="Wrap" FontSize="11" Foreground="#607D8B" Margin="0,0,0,6" />
+                        <ListBox x:Name="StackList" ItemsSource="{Binding Stack}" FontFamily="{StaticResource Mono}" FontSize="13"
+                                 BorderBrush="#E0E4EA" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.ScrollUnit="Item">
+                            <ListBox.ItemContainerStyle>
+                                <Style TargetType="ListBoxItem">
+                                    <Setter Property="Template">
+                                        <Setter.Value>
+                                            <ControlTemplate TargetType="ListBoxItem">
+                                                <ContentPresenter />
+                                            </ControlTemplate>
+                                        </Setter.Value>
+                                    </Setter>
+                                </Style>
+                            </ListBox.ItemContainerStyle>
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Border x:Name="Row" Padding="6,1">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="60" />
+                                                <ColumnDefinition Width="34" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock x:Name="Addr" Text="{Binding AddressText}" Foreground="#9E9E9E" />
+                                            <TextBlock x:Name="Val" Grid.Column="1" Text="{Binding ValueText}" Foreground="#BDBDBD" />
+                                            <TextBlock x:Name="Marker" Grid.Column="2" Text="◄ SP" Foreground="#E65100" FontWeight="Bold" Visibility="Collapsed" />
+                                        </Grid>
+                                    </Border>
+                                    <DataTemplate.Triggers>
+                                        <DataTrigger Binding="{Binding IsUsed}" Value="True">
+                                            <Setter TargetName="Row" Property="Background" Value="#E3F2FD" />
+                                            <Setter TargetName="Addr" Property="Foreground" Value="#5C6BC0" />
+                                            <Setter TargetName="Val" Property="Foreground" Value="#0D47A1" />
+                                            <Setter TargetName="Val" Property="FontWeight" Value="Bold" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding IsSp}" Value="True">
+                                            <Setter TargetName="Row" Property="Background" Value="#FFF59D" />
+                                            <Setter TargetName="Marker" Property="Visibility" Value="Visible" />
+                                            <Setter TargetName="Addr" Property="Foreground" Value="#37474F" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding Changed}" Value="True">
+                                            <Setter TargetName="Val" Property="Foreground" Value="#D32F2F" />
+                                            <Setter TargetName="Val" Property="FontWeight" Value="Bold" />
+                                        </DataTrigger>
+                                    </DataTemplate.Triggers>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </DockPanel>
+                </Border>
+
+                <!-- Memory / Screen -->
+                <Border Grid.Column="2" Style="{StaticResource Panel}" Padding="4">
+                    <TabControl x:Name="ViewTabs" BorderThickness="0,1,0,0" SelectionChanged="ViewTabs_SelectionChanged">
+                        <TabItem Header="  Memory (64 KB RAM)  " FontWeight="SemiBold">
+                    <DockPanel TextElement.FontWeight="Normal" Margin="4">
+                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="Go to $" VerticalAlignment="Center" />
+                                <TextBox x:Name="GotoBox" Width="56" FontFamily="{StaticResource Mono}" Margin="2,0,4,0"
+                                         VerticalContentAlignment="Center" KeyDown="GotoBox_KeyDown" ToolTip="Hex address, then Enter" />
+                                <Button Content="Go" Padding="8,1" Click="Goto_Click" />
+                                <Button Content="Zero page" Padding="6,1" Margin="10,0,2,0" Click="GotoZeroPage_Click" />
+                                <Button Content="Stack" Padding="6,1" Margin="2,0" Click="GotoStack_Click" />
+                                <Button Content="Program" Padding="6,1" Margin="2,0" Click="GotoProgram_Click" />
+                                <Button Content="PC" Padding="6,1" Margin="2,0" Click="GotoPc_Click" />
+                                <CheckBox x:Name="FollowPcBox" Content="Follow PC" VerticalAlignment="Center" Margin="12,0,0,0" Click="FollowPc_Click" />
+                            </StackPanel>
+                        </DockPanel>
+                        <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,4,0,0">
+                            <Border Width="12" Height="12" Background="#FFF176" BorderBrush="#E0C000" BorderThickness="1" Margin="0,0,4,0" />
+                            <TextBlock Text="instruction at PC" FontSize="11" Foreground="#607D8B" Margin="0,0,14,0" />
+                            <Border Width="12" Height="12" Background="#FFEBEE" BorderBrush="#D32F2F" BorderThickness="1" Margin="0,0,4,0" />
+                            <TextBlock Text="written by the last step" FontSize="11" Foreground="#607D8B" />
+                        </StackPanel>
+                        <Border BorderBrush="#E0E4EA" BorderThickness="1">
+                            <controls:RamView x:Name="Ram" />
+                        </Border>
+                    </DockPanel>
+                        </TabItem>
+
+                        <TabItem Header="  Screen (VIC-II)  " FontWeight="SemiBold">
+                            <DockPanel TextElement.FontWeight="Normal" Margin="4">
+                                <TextBlock x:Name="ScreenInfo" DockPanel.Dock="Top" FontFamily="{StaticResource Mono}" FontSize="12"
+                                           Foreground="#37474F" TextTrimming="CharacterEllipsis" Margin="0,0,0,6" />
+                                <DockPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
+                                    <TextBlock Text="Character ROM:" VerticalAlignment="Center" Foreground="#607D8B" />
+                                    <TextBlock x:Name="CharRomLabel" Text="built-in font" VerticalAlignment="Center" Margin="4,0,10,0"
+                                               TextTrimming="CharacterEllipsis" MaxWidth="320" />
+                                    <Button Content="Load chargen ROM…" Padding="6,1" Margin="2,0" Click="LoadCharRom_Click"
+                                            ToolTip="Load a 4096-byte C64 character ROM dump (for example 'chargen' from a VICE installation)" />
+                                    <Button Content="Use built-in" Padding="6,1" Margin="2,0" Click="BuiltInCharRom_Click" />
+                                    <TextBlock HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="11" Foreground="#78909C"
+                                               Text="Registers: $D011 $D016 $D018 $D020-$D024 · colour RAM $D800 · bank $DD00" />
+                                </DockPanel>
+                                <Border Background="#202020" BorderBrush="#E0E4EA" BorderThickness="1">
+                                    <Image x:Name="ScreenImage" Stretch="Uniform" RenderOptions.BitmapScalingMode="NearestNeighbor"
+                                           Margin="4" />
+                                </Border>
+                            </DockPanel>
+                        </TabItem>
+                    </TabControl>
+                </Border>
+            </Grid>
+
+            <GridSplitter Grid.Row="1" HorizontalAlignment="Stretch" Background="Transparent" ResizeDirection="Rows" />
+
+            <!-- ================= Bottom: editor and errors ================= -->
+            <Border Grid.Row="2" Style="{StaticResource Panel}">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="5" />
+                        <RowDefinition Height="90" MinHeight="40" />
+                    </Grid.RowDefinitions>
+                    <DockPanel Margin="0,0,0,6">
+                        <TextBlock Text="Program" Style="{StaticResource PanelTitle}" Margin="0,0,12,0" />
+                        <TextBlock x:Name="FileLabel" Text="(sample)" Foreground="#78909C" VerticalAlignment="Top" Margin="0,2,0,0" />
+                        <TextBlock HorizontalAlignment="Right" Foreground="#78909C" FontSize="11" VerticalAlignment="Top" Margin="0,3,0,0"
+                                   Text="Click the grey margin or press F9 to toggle a breakpoint   ·   F7 assemble · F10 step · F5 run · F6 pause · F8 reset" />
+                    </DockPanel>
+                    <Border Grid.Row="1" BorderBrush="#E0E4EA" BorderThickness="1">
+                        <avalon:TextEditor x:Name="Editor" FontFamily="Consolas" FontSize="14" ShowLineNumbers="True"
+                                           LineNumbersForeground="#9E9E9E" HorizontalScrollBarVisibility="Auto"
+                                           VerticalScrollBarVisibility="Auto" />
+                    </Border>
+                    <GridSplitter Grid.Row="2" HorizontalAlignment="Stretch" Background="Transparent" ResizeDirection="Rows" />
+                    <DockPanel Grid.Row="3">
+                        <TextBlock DockPanel.Dock="Top" FontWeight="SemiBold" Foreground="#37474F" Margin="0,0,0,2">
+                            <Run Text="Assembler messages" />
+                            <Run Text="{Binding Errors.Count, Mode=OneWay, StringFormat=' ({0})'}" Foreground="#D32F2F" />
+                        </TextBlock>
+                        <ListBox x:Name="ErrorList" ItemsSource="{Binding Errors}" FontFamily="{StaticResource Mono}" Foreground="#C62828"
+                                 BorderBrush="#E0E4EA" MouseDoubleClick="ErrorList_MouseDoubleClick" />
+                    </DockPanel>
+                </Grid>
+            </Border>
+        </Grid>
+    </DockPanel>
+</Window>
